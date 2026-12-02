@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -575,3 +577,43 @@ async def test_three_workflow_keeps_legacy_video_kickoff_on_legacy_route() -> No
 
     assert "kickoff submitted" in (decision.response or "").lower()
     assert command_runner.await_args.args[0] == ["node", router_module.VIDEO_SELF_SERVICE_BIN, "kickoff", "run_abc123_def456", digest]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "owner", "home_chat", "exclusive", "configured", "handled"),
+    [
+        ("/fix-pr 123", True, True, False, ["fix-pr"], False),
+        ("/fix_pr 123", True, True, False, ["fix-pr"], False),
+        ("/fix-pr 123", False, True, False, ["fix-pr"], True),
+        ("/fix-pr 123", True, False, False, ["fix-pr"], True),
+        ("/fix-pr 123", True, True, True, ["fix-pr"], True),
+        ("/fix-pr 123", True, True, False, [], True),
+        ("/fix-pr 123", True, True, False, "fix-pr", True),
+        ("/fix-pr/123", True, True, False, ["fix-pr"], True),
+        ("/fix-pr-other 123", True, True, False, ["fix-pr"], True),
+        ("APPROVE DISPATCH malformed", True, True, False, ["fix-pr"], True),
+    ],
+)
+async def test_profile_skill_passthrough_preserves_control_boundary(
+    text, owner, home_chat, exclusive, configured, handled
+) -> None:
+    command_runner = AsyncMock()
+    router = ControlPlaneRouter(
+        {
+            "enabled": True,
+            "owner_telegram_user_id": OWNER_ID,
+            "home_telegram_chat_id": "-10001",
+            "exclusive_control_plane_mode": exclusive,
+            "passthrough_slash_commands": configured,
+        },
+        command_runner=command_runner,
+    )
+    event = _event(text, OWNER_ID if owner else "20002")
+    if home_chat:
+        event.source = replace(event.source, chat_id="-10001", chat_type="group")
+    decision = await router.handle(event)
+
+    assert decision.handled is handled
+    assert event.text == text
+    command_runner.assert_not_awaited()
