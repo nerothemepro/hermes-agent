@@ -99,6 +99,12 @@ class ControlPlaneRouter:
         self.owner_id = str(config.get("owner_telegram_user_id") or "").strip()
         self.home_chat_id = self._normalize_chat_id(config.get("home_telegram_chat_id"))
         self.exclusive_control_plane_mode = config.get("exclusive_control_plane_mode") is True
+        passthrough = config.get("passthrough_slash_commands")
+        self.passthrough_slash_commands = frozenset(
+            "/" + item.lower().replace("_", "-")
+            for item in (passthrough if isinstance(passthrough, list) else ())
+            if isinstance(item, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]*", item)
+        )
         self.hersocial_approval_enabled = config.get("hersocial_approval_enabled") is True
         self.marketing_video_ep2_enabled = config.get("marketing_video_ep2_enabled") is True
         self.marketing_video_self_service_enabled = config.get("marketing_video_self_service_enabled") is True
@@ -201,8 +207,14 @@ class ControlPlaneRouter:
         if match := re.fullmatch(rf"CANCEL RUN\s+({RUN_ID_PATTERN})", text):
             return await self._cancel(match.group(1))
 
-        if self.exclusive_control_plane_mode and self.home_chat_id and chat_id == self.home_chat_id:
-            return RouterDecision(True, self._syntax_refusal())
+        if self.home_chat_id and chat_id == self.home_chat_id:
+            if self.exclusive_control_plane_mode:
+                return RouterDecision(True, self._syntax_refusal())
+            # The owner can invoke explicitly enabled Hermes skills here. Exact
+            # control commands above still have priority.
+            command = text.partition(" ")[0].lower().replace("_", "-")
+            if command in self.passthrough_slash_commands:
+                return RouterDecision(False)
         if self._looks_like_control_attempt(text):
             return RouterDecision(True, self._syntax_refusal())
         return RouterDecision(False)
